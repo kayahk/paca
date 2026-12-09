@@ -22,6 +22,11 @@ permissions:
 
 jobs:
   notify-owner:
+    # Mirrors the reusable workflow's own gate: passing, cancelled and non-PR runs
+    # skip here without calling it.
+    if: >-
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_target') &&
+      contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
     uses: siedlegroup/sgc-workflow-templates/.github/workflows/paca-ci-failure.yml@190ca37a2ac5cb91c027f48db0ca37bcf3293e43
     with:
       runner: runner-scale-set-copilot
