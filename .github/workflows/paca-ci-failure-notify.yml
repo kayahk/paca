@@ -1,0 +1,27 @@
+name: Paca CI Failure
+
+# Wakes the owning Paca agent when one of these workflows fails on its PR.
+# Reusable: siedlegroup/sgc-workflow-templates .github/workflows/paca-ci-failure.yml
+on:
+  workflow_run:
+    workflows:
+      - "acp-bridge-pr-ci"
+      - "agent-runner-pr-ci"
+      - "api-pr-ci"
+      - "e2e-ci"
+      - "extension-pr-ci"
+      - "mcp-pr-ci"
+      - "realtime-pr-ci"
+      - "scripts-pr-ci"
+      - "web-pr-ci"
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  notify-owner:
+    uses: siedlegroup/sgc-workflow-templates/.github/workflows/paca-ci-failure.yml@190ca37a2ac5cb91c027f48db0ca37bcf3293e43
+    with:
+      runner: runner-scale-set-copilot
