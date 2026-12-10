@@ -314,6 +314,26 @@ func TestGitOpsHandler_ReviewsApproveRequiresGitApprove(t *testing.T) {
 	}
 }
 
+func TestGitOpsHandler_ReviewsApproveFailsClosedWithoutIAM(t *testing.T) {
+	agent, project, repo := uuid.New(), uuid.New(), uuid.New()
+	base := fmt.Sprintf("/projects/%s/git/repositories/%s/change-requests/7", project, repo)
+	f := &fakeOps{}
+
+	// Wire the handler WITHOUT .WithIAM — the fail-closed guard must return 403.
+	h := NewGitHandler(&fakeGitSvc{}).WithAgentLookup(agentLookup).WithOps(f)
+	r := chi.NewRouter()
+	r.Post("/projects/{projectId}/git/repositories/{repositoryId}/change-requests/{number}/reviews", h.SubmitReview)
+
+	req := httptest.NewRequestWithContext(t.Context(), "POST", base+"/reviews", bytes.NewBufferString(`{"verdict":"approve","head_sha":"abc123"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(middleware.WithActorID(req.Context(), agent))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("approve without IAM authorizer must fail closed with 403: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestGitOpsHandler_CommentsAndReplies(t *testing.T) {
 	agent, project, repo := uuid.New(), uuid.New(), uuid.New()
 	base := fmt.Sprintf("/projects/%s/git/repositories/%s", project, repo)

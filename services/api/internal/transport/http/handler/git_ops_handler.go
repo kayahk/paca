@@ -346,9 +346,9 @@ func reviewInput(req dto.GitReviewRequest, verdict gitprovider.Verdict) gitsvc.R
 
 // SubmitReview handles POST …/change-requests/:number/reviews. Accepts
 // comment, request_changes, and approve. An approve through this route is
-// gated by git:approve (not git:write); the route's git:write gate only
-// covers comment and request_changes. An approval must carry a head_sha and
-// must not include a summary or inline comments.
+// gated by git:approve in addition to the route's git:write; comment and
+// request_changes are gated by git:write alone. An approval must carry a
+// head_sha and must not include a summary or inline comments.
 func (h *GitHandler) SubmitReview(w http.ResponseWriter, r *http.Request) {
 	sc, ok := h.scope(w, r)
 	if !ok {
