@@ -262,6 +262,58 @@ func TestGitOpsHandler_ReviewsApproveAndApprovalsAlwaysApprove(t *testing.T) {
 	}
 }
 
+func TestGitOpsHandler_ReviewsApproveRequiresGitApprove(t *testing.T) {
+	agent, project, repo := uuid.New(), uuid.New(), uuid.New()
+	base := fmt.Sprintf("/projects/%s/git/repositories/%s/change-requests/7", project, repo)
+	f := &fakeOps{}
+	// Store with NO git:approve grant — only git:write.
+	store := &fakeIAMStore{grants: []iam.Grant{
+		{
+			RoleID: "write-only",
+			Policy: &iam.Policy{
+				Version: "1",
+				Statements: []iam.Statement{
+					{
+						Effect:    iam.EffectAllow,
+						Actions:   []string{"git:write"},
+						Resources: []string{"project/*"},
+					},
+				},
+			},
+		},
+	}}
+
+	// Wire the handler with the write-only store.
+	h := NewGitHandler(&fakeGitSvc{}).WithAgentLookup(agentLookup).WithOps(f)
+	iamAuth := iam.NewAuthorizer(store, iam.NewRegistry(), iam.NewAttributeSchema())
+	h = h.WithIAM(iamAuth)
+	r := chi.NewRouter()
+	r.Post("/projects/{projectId}/git/repositories/{repositoryId}/change-requests/{number}/reviews", h.SubmitReview)
+
+	// approve with git:write but no git:approve must be refused with 403.
+	req := httptest.NewRequestWithContext(t.Context(), "POST", base+"/reviews", bytes.NewBufferString(`{"verdict":"approve","head_sha":"abc123"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(middleware.WithActorID(req.Context(), agent))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("approve without git:approve must be refused with 403: %d %s", rec.Code, rec.Body)
+	}
+
+	// comment still works at the same store (no git:approve needed).
+	req = httptest.NewRequestWithContext(t.Context(), "POST", base+"/reviews", bytes.NewBufferString(`{"summary":"notes"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(middleware.WithActorID(req.Context(), agent))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("comment without git:approve must succeed: %d %s", rec.Code, rec.Body)
+	}
+	if f.review.Verdict != gitprovider.VerdictComment {
+		t.Fatalf("comment review = %+v", f.review)
+	}
+}
+
 func TestGitOpsHandler_CommentsAndReplies(t *testing.T) {
 	agent, project, repo := uuid.New(), uuid.New(), uuid.New()
 	base := fmt.Sprintf("/projects/%s/git/repositories/%s", project, repo)
