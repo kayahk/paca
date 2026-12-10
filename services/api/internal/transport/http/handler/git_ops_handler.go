@@ -12,6 +12,7 @@ import (
 
 	"github.com/Paca-AI/api/internal/apierr"
 	gitdom "github.com/Paca-AI/api/internal/domain/git"
+	"github.com/Paca-AI/api/internal/platform/authz/iam"
 	"github.com/Paca-AI/api/internal/platform/gitprovider"
 	gitsvc "github.com/Paca-AI/api/internal/service/git"
 	"github.com/Paca-AI/api/internal/transport/http/dto"
@@ -94,6 +95,31 @@ func subjectKind(w http.ResponseWriter, r *http.Request) (gitprovider.SubjectKin
 	}
 	presenter.Error(w, r, apierr.New(apierr.CodeBadRequest, "subject kind must be issue or change_request"))
 	return "", false
+}
+
+// canApprove checks whether the caller has git:approve on the project.
+// Returns false and writes a 403 if the check fails or the authorizer is not wired.
+func (h *GitHandler) canApprove(w http.ResponseWriter, r *http.Request, sc gitsvc.Scope) bool {
+	if h.iam == nil {
+		presenter.Error(w, r, apierr.New(apierr.CodeForbidden, "approval requires git:approve"))
+		return false
+	}
+	principal, ok := middleware.PrincipalFromContext(r.Context())
+	if !ok {
+		presenter.Error(w, r, apierr.New(apierr.CodeUnauthenticated, "unauthenticated"))
+		return false
+	}
+	p := iam.Principal{
+		Type: string(principal.Kind),
+		ID:   principal.AccountID.String(),
+	}
+	resource := "project/" + sc.ProjectID.String()
+	allowed, err := iam.AllowedAll(r.Context(), h.iam, p, resource, iam.ActionGitApprove)
+	if err != nil || !allowed {
+		presenter.Error(w, r, apierr.New(apierr.CodeForbidden, "approval requires git:approve"))
+		return false
+	}
+	return true
 }
 
 func intQuery(r *http.Request, name string) int {
@@ -320,8 +346,9 @@ func reviewInput(req dto.GitReviewRequest, verdict gitprovider.Verdict) gitsvc.R
 
 // SubmitReview handles POST …/change-requests/:number/reviews. Accepts
 // comment, request_changes, and approve. An approve through this route is
-// gated by the route's git:write permission (not git:approve); an approval
-// must carry a head_sha and must not include a summary or inline comments.
+// gated by git:approve (not git:write); the route's git:write gate only
+// covers comment and request_changes. An approval must carry a head_sha and
+// must not include a summary or inline comments.
 func (h *GitHandler) SubmitReview(w http.ResponseWriter, r *http.Request) {
 	sc, ok := h.scope(w, r)
 	if !ok {
@@ -346,6 +373,9 @@ func (h *GitHandler) SubmitReview(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.TrimSpace(req.Summary) != "" || len(req.Comments) > 0 {
 			presenter.Error(w, r, apierr.New(apierr.CodeBadRequest, "an approval must not carry a summary or inline comments"))
+			return
+		}
+		if !h.canApprove(w, r, sc) {
 			return
 		}
 	}

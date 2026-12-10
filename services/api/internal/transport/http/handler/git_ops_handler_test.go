@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	gitdom "github.com/Paca-AI/api/internal/domain/git"
+	"github.com/Paca-AI/api/internal/platform/authz/iam"
 	"github.com/Paca-AI/api/internal/platform/gitprovider"
 	gitsvc "github.com/Paca-AI/api/internal/service/git"
 	"github.com/Paca-AI/api/internal/transport/http/middleware"
@@ -108,9 +109,39 @@ func (f *fakeOps) UnlinkTaskBranch(_ context.Context, _ gitsvc.TaskRef, repo uui
 }
 func (f *fakeOps) RerunChecks(context.Context, gitsvc.Scope, string, string) error { return f.err }
 
+// fakeIAMStore is a minimal Store that returns a fixed set of grants.
+type fakeIAMStore struct {
+	grants []iam.Grant
+}
+
+func (f *fakeIAMStore) ListGrants(_ context.Context, p iam.Principal) ([]iam.Grant, error) {
+	return f.grants, nil
+}
+
+// allowApproveGrant returns a Grant that allows git:approve on project/*.
+func allowApproveGrant() iam.Grant {
+	return iam.Grant{
+		RoleID: "test-role",
+		Policy: &iam.Policy{
+			Version: "1",
+			Statements: []iam.Statement{
+				{
+					Effect:    iam.EffectAllow,
+					Actions:   []string{"git:approve"},
+					Resources: []string{"project/*"},
+				},
+			},
+		},
+	}
+}
+
 func serveOps(t *testing.T, f *fakeOps, method, target, body string, actor *uuid.UUID, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	h := NewGitHandler(&fakeGitSvc{}).WithAgentLookup(agentLookup).WithOps(f)
+	// Wire a permissive IAM authorizer that allows git:approve for testing.
+	store := &fakeIAMStore{grants: []iam.Grant{allowApproveGrant()}}
+	iamAuth := iam.NewAuthorizer(store, iam.NewRegistry(), iam.NewAttributeSchema())
+	h = h.WithIAM(iamAuth)
 	r := chi.NewRouter()
 	base := "/projects/{projectId}/git/repositories/{repositoryId}"
 	r.Get(base+"/issues", h.ListIssues)
