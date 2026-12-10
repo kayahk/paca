@@ -186,15 +186,30 @@ func TestGitOpsHandler_ScopeComesFromTheRouteAndTheAuthenticatedAccount(t *testi
 	}
 }
 
-func TestGitOpsHandler_ReviewsCannotApproveAndApprovalsAlwaysApprove(t *testing.T) {
+func TestGitOpsHandler_ReviewsApproveAndApprovalsAlwaysApprove(t *testing.T) {
 	agent, project, repo := uuid.New(), uuid.New(), uuid.New()
 	base := fmt.Sprintf("/projects/%s/git/repositories/%s/change-requests/7", project, repo)
 	f := &fakeOps{}
 
-	// The verdict is decided by the route (and so by its gate), never the body.
-	if rec := serveOps(t, f, "POST", base+"/reviews", `{"verdict":"approve","summary":"ship it"}`, &agent, nil); rec.Code != 400 {
-		t.Fatalf("approving through /reviews must be refused: %d %s", rec.Code, rec.Body)
+	// approve via /reviews must succeed and carry the head_sha through.
+	if rec := serveOps(t, f, "POST", base+"/reviews", `{"verdict":"approve","head_sha":"abc123"}`, &agent, nil); rec.Code != 200 {
+		t.Fatalf("approve via /reviews must succeed: %d %s", rec.Code, rec.Body)
 	}
+	if f.review.Verdict != gitprovider.VerdictApprove || f.review.HeadSHA != "abc123" {
+		t.Fatalf("approve review = %+v", f.review)
+	}
+
+	// approve with no head_sha must be refused.
+	if rec := serveOps(t, f, "POST", base+"/reviews", `{"verdict":"approve"}`, &agent, nil); rec.Code != 400 {
+		t.Fatalf("approve without head_sha must be refused: %d %s", rec.Code, rec.Body)
+	}
+
+	// approve with a summary must be refused.
+	if rec := serveOps(t, f, "POST", base+"/reviews", `{"verdict":"approve","head_sha":"abc","summary":"ship it"}`, &agent, nil); rec.Code != 400 {
+		t.Fatalf("approve with summary must be refused: %d %s", rec.Code, rec.Body)
+	}
+
+	// default verdict (comment) still works.
 	if rec := serveOps(t, f, "POST", base+"/reviews", `{"summary":"notes","head_sha":"abc","comments":[{"path":"a.go","line":3,"body":"x"}]}`, &agent, nil); rec.Code != 200 {
 		t.Fatalf("default verdict: %d %s", rec.Code, rec.Body)
 	}
@@ -204,8 +219,15 @@ func TestGitOpsHandler_ReviewsCannotApproveAndApprovalsAlwaysApprove(t *testing.
 	if rec := serveOps(t, f, "POST", base+"/reviews", `{"verdict":"request_changes","summary":"no"}`, &agent, nil); rec.Code != 200 || f.review.Verdict != gitprovider.VerdictRequestChanges {
 		t.Fatalf("request_changes: %d %+v", rec.Code, f.review)
 	}
+
+	// /approvals always approves regardless of body verdict.
 	if rec := serveOps(t, f, "POST", base+"/approvals", `{"verdict":"request_changes","summary":"lgtm"}`, &agent, nil); rec.Code != 200 || f.review.Verdict != gitprovider.VerdictApprove {
 		t.Fatalf("a body verdict must not override the route: %d %+v", rec.Code, f.review)
+	}
+
+	// unknown verdict is still refused.
+	if rec := serveOps(t, f, "POST", base+"/reviews", `{"verdict":"dismiss"}`, &agent, nil); rec.Code != 400 {
+		t.Fatalf("unknown verdict must be refused: %d %s", rec.Code, rec.Body)
 	}
 }
 

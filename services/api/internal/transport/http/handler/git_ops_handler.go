@@ -318,8 +318,10 @@ func reviewInput(req dto.GitReviewRequest, verdict gitprovider.Verdict) gitsvc.R
 	return in
 }
 
-// SubmitReview handles POST …/change-requests/:number/reviews: a review that
-// comments or requests changes. Approving has its own route and gate.
+// SubmitReview handles POST …/change-requests/:number/reviews. Accepts
+// comment, request_changes, and approve. An approve through this route is
+// gated by the route's git:write permission (not git:approve); an approval
+// must carry a head_sha and must not include a summary or inline comments.
 func (h *GitHandler) SubmitReview(w http.ResponseWriter, r *http.Request) {
 	sc, ok := h.scope(w, r)
 	if !ok {
@@ -333,9 +335,19 @@ func (h *GitHandler) SubmitReview(w http.ResponseWriter, r *http.Request) {
 	if verdict == "" {
 		verdict = gitprovider.VerdictComment
 	}
-	if verdict != gitprovider.VerdictComment && verdict != gitprovider.VerdictRequestChanges {
-		presenter.Error(w, r, apierr.New(apierr.CodeBadRequest, "verdict must be comment or request_changes; approving uses …/approvals"))
+	if verdict != gitprovider.VerdictComment && verdict != gitprovider.VerdictRequestChanges && verdict != gitprovider.VerdictApprove {
+		presenter.Error(w, r, apierr.New(apierr.CodeBadRequest, "verdict must be approve, comment, or request_changes"))
 		return
+	}
+	if verdict == gitprovider.VerdictApprove {
+		if strings.TrimSpace(req.HeadSHA) == "" {
+			presenter.Error(w, r, apierr.New(apierr.CodeBadRequest, "an approval must carry head_sha"))
+			return
+		}
+		if strings.TrimSpace(req.Summary) != "" || len(req.Comments) > 0 {
+			presenter.Error(w, r, apierr.New(apierr.CodeBadRequest, "an approval must not carry a summary or inline comments"))
+			return
+		}
 	}
 	out, err := h.ops.SubmitReview(r.Context(), sc, chi.URLParam(r, "number"), reviewInput(req, verdict))
 	h.respond(w, r, out, err)
